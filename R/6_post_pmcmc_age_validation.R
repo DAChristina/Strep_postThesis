@@ -23,6 +23,10 @@ age_validation <- function(n_sts){
   dir_name <- paste0("outputs/genomics/trial_", n_sts, "/")
   dir.create(paste0(dir_name, "/figs"), FALSE, TRUE)
   
+  # for 12F
+  age_groups_D1 <- c("<2", "2-4", "5-14", "15-44")
+  age_groups_D2 <- c("45-64", "65+")
+  
   pop_proportions <- read.csv("inputs/nomis_population_long.csv") %>%
     dplyr::group_by(ageGroup6, year) %>%
     dplyr::summarise(
@@ -86,6 +90,86 @@ age_validation <- function(n_sts){
   ) %>%
     dplyr::arrange(yearWeek, ageGroup6)
   
+  # comparison with the real case counts data
+  serotype12F_data <- read.csv("inputs/12F_Jan_2025_combined_cleaned.csv") %>% 
+    glimpse()
+  
+  GPSC55_data <- read.csv("inputs/genomic_data_cleaned.csv") %>% 
+    dplyr::mutate(week_date = as.Date(week_date),
+                  iso_week = paste0(year(week_date), "-W", sprintf("%02d", week(week_date)), "-1"),
+                  yearWeek =ISOweek::ISOweek2date(iso_week)
+    ) %>% 
+    glimpse()
+  
+  
+  all_week <- data.frame(week_date = seq.Date(from = min(as.Date(serotype12F_data$week_date)),
+                                              to = max(as.Date(serotype12F_data$week_date)), 
+                                              by = 1)) %>% 
+    dplyr::mutate(week_step = 1:nrow(.),
+                  iso_week = paste0(year(week_date), "-W", sprintf("%02d", week(week_date)), "-1"),
+                  yearWeek =ISOweek::ISOweek2date(iso_week)
+    ) %>% 
+    distinct(yearWeek) %>% 
+    glimpse()
+  
+  # serotype 12F
+  serotype12F_data_ageGroup6 <- dplyr::left_join(
+    all_week
+    ,
+    serotype12F_data %>% 
+      dplyr::filter(year >= 2010) %>% 
+      dplyr::mutate(week_date = as.Date(week_date),
+                    iso_week = paste0(year(week_date), "-W", sprintf("%02d", week(week_date)), "-1"),
+                    yearWeek =ISOweek::ISOweek2date(iso_week)
+      ) %>% 
+      dplyr::group_by(yearWeek, ageGroup6) %>% 
+      dplyr::summarise(case_data_12F = sum(counts)) %>% 
+      dplyr::ungroup() %>% 
+      tidyr::complete(yearWeek, ageGroup6,
+                      fill = list(case_data_12F = 0)) %>% 
+      dplyr::mutate(
+        case_data_12F = as.numeric(case_data_12F),
+        ageGroup6 = case_when(
+          is.na(ageGroup6) ~ "Unknown",
+          TRUE ~ ageGroup6
+        )
+      ) %>% 
+      dplyr::arrange(yearWeek)
+    ,
+    by = "yearWeek"
+  ) %>% 
+    dplyr::filter(ageGroup6 != "Unknown") %>% 
+    glimpse()
+  
+  # GPSC55
+  GPSC55_data_ageGroup6 <- dplyr::left_join(
+    all_week
+    ,
+    GPSC55_data %>% 
+      dplyr::filter(strain == "GPSC55") %>% 
+      dplyr::mutate(week_date = as.Date(week_date),
+                    iso_week = paste0(year(week_date), "-W", sprintf("%02d", week(week_date)), "-1"),
+                    yearWeek =ISOweek::ISOweek2date(iso_week)
+      ) %>% 
+      dplyr::group_by(yearWeek, ageGroup6) %>% 
+      dplyr::summarise(case_data_GPSC55 = n()) %>% 
+      dplyr::ungroup() %>% 
+      tidyr::complete(yearWeek, ageGroup6,
+                      fill = list(case_data_GPSC55 = 0)) %>% 
+      dplyr::mutate(
+        case_data_GPSC55 = as.numeric(case_data_GPSC55),
+        ageGroup6 = case_when(
+          is.na(ageGroup6) ~ "Unknown",
+          TRUE ~ ageGroup6
+        )
+      ) %>% 
+      dplyr::arrange(yearWeek)
+    ,
+    by = "yearWeek"
+  ) %>% 
+    dplyr::filter(ageGroup6 != "Unknown") %>% 
+    glimpse()
+  
   # Combine observed weekly datasets
   observed_weekly <- dplyr::bind_rows(
     serotype12F_data_ageGroup6 %>%
@@ -103,6 +187,7 @@ age_validation <- function(n_sts){
         counts = case_data_GPSC55
       )
   )
+  
   
   # D1 is aggregated into 28-day
   observed_D1 <- observed_weekly %>%
@@ -175,7 +260,7 @@ age_validation <- function(n_sts){
       width = 24, height = 17, unit = "cm", res = 600)
   p <- ggplot(p_data,
               aes(x = yearWeek, y = counts,
-               color = version, group = version)) +
+                  color = version, group = version)) +
     geom_line(linewidth = 0.2) +
     # geom_vline(xintercept = as.Date("2017-09-01"), color = "steelblue",
     #            linetype = "dashed") +
