@@ -135,6 +135,9 @@ ageGroup12F_combined <- ageGroup12F_2_complete %>%
     ageGroup12F_1_4weekly %>% dplyr::select(day, count_12F_1, count_55_1),
     by = "day"
   ) %>%
+  dplyr::mutate(
+    yearMonth = as.Date(ifelse(!is.na(count_12F_1), yearWeek, NA))
+  ) %>% 
   dplyr::arrange(day) %>%
   mcstate::particle_filter_data(
     time = "day",
@@ -165,8 +168,23 @@ ageGroup12F_weekly_long <- ageGroup12F_weekly %>%
   values_to = "count") %>% 
   glimpse()
 
-# plot with Ne
-ggplot(ageGroup12F_weekly_long
+# plot only 0-44
+monthly_044 <- ggplot(ageGroup12F_combined %>% 
+         dplyr::filter(!is.na(count_12F_1)) %>% 
+         dplyr::mutate(
+           count_12F_1 = coalesce(count_12F_1, 0),
+           count_12F_2 = coalesce(count_12F_2, 0),
+           count_55_1 = coalesce(count_55_1, 0),
+           count_55_2 = coalesce(count_55_2, 0),
+         ) %>% 
+         tidyr::pivot_longer(cols = c(count_12F_1,
+                                      # count_12F_2,
+                                      count_55_1,
+                                      # count_55_2
+                                      # Ne
+         ),
+         names_to = "group",
+         values_to = "count")
        , aes(x = yearWeek, y = count, colour = group)) +
   geom_line(size = 1) +
   scale_color_manual(values = c("count_12F_1" = "lightcoral",
@@ -181,7 +199,7 @@ ggplot(ageGroup12F_weekly_long
   # scale_y_log10() +
   theme_bw() +
   labs(
-    title = "GPSC55 Counts Prediction + Real Data",
+    title = "Monthly Prediction + Real Data",
     y = "GPSC55 counts"
   ) +
   theme(legend.position = c(0.15, 0.85),
@@ -191,7 +209,7 @@ ggplot(ageGroup12F_weekly_long
         legend.background = element_rect(fill = "transparent", colour = "transparent"))
 
 # plot without Ne
-ggplot(ageGroup12F_weekly_long %>% 
+weekly_044 <- ggplot(ageGroup12F_weekly_long %>% 
          dplyr::filter(group != "Ne")
        , aes(x = yearWeek, y = count, colour = group)) +
   geom_line(size = 1) +
@@ -207,7 +225,7 @@ ggplot(ageGroup12F_weekly_long %>%
   # scale_y_log10() +
   theme_bw() +
   labs(
-    title = "GPSC55 Counts Prediction + Real Data",
+    title = "Weekly Prediction + Real Data",
     y = "GPSC55 counts"
   ) +
   theme(legend.position = c(0.15, 0.85),
@@ -216,6 +234,7 @@ ggplot(ageGroup12F_weekly_long %>%
         legend.text = element_text(size = 10),
         legend.background = element_rect(fill = "transparent", colour = "transparent"))
 
+cowplot::plot_grid(monthly_044, weekly_044)
 
 # test only available GPSC55 data for non-heterogeneity
 gen <- read.csv("raw_data/genomic_data_cleaned.csv") %>% 

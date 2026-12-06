@@ -93,30 +93,6 @@ model_vs_data <- function(n_sts){
     dplyr::mutate(weekly = dplyr::row_number()) %>% 
     glimpse()
   
-  sir_data <- dplyr::bind_rows(
-    data %>% 
-      dplyr::filter(!is.na(count_55_1)) %>% 
-      dplyr::transmute(
-        replicate = 1,
-        # steps = time_start+1,
-        weekly = weekly, # seq_along(replicate),
-        value = count_55_1,
-        compartment = "data_count_55_1"
-      )
-    ,
-    data %>% 
-      dplyr::filter(!is.na(count_55_2)) %>% 
-      dplyr::transmute(
-        replicate = 1,
-        # steps = time_start+1,
-        weekly = weekly, # seq_along(replicate),
-        value = count_55_2,
-        compartment = "data_count_55_2"
-      )
-  ) %>%
-    glimpse()
-  
-  
   # all_dates <- data.frame(date = seq(min(data$yearWeek), max(data$yearWeek), by = "day")) %>%
   #   dplyr::mutate(
   #     steps = seq_along(date)
@@ -128,11 +104,58 @@ model_vs_data <- function(n_sts){
       yearWeek,
       yearMonth,
       
-      window = ifelse(!is.na(yearMonth), "monthly", "weekly"),
+      # window = ifelse(!is.na(yearMonth), "monthly", "weekly"),
       date = dplyr::coalesce(as.Date(yearWeek), as.Date(yearMonth)),
       day_start,
       day_end
     ) %>%
+    glimpse()
+  
+  # 4-week & monthly
+  weekly_windows <- all_dates %>%
+    dplyr::transmute(
+      weekly,
+      window = "weekly",
+      window_start = day_start,
+      window_end = day_end
+    )
+  
+  monthly_windows <- all_dates %>%
+    dplyr::filter(!is.na(yearMonth)) %>%
+    dplyr::transmute(
+      weekly,
+      window = "monthly",
+      window_start = day_end - 28,
+      window_end = day_end
+    )
+  
+  model_windows <- dplyr::bind_rows(
+    weekly_windows,
+    monthly_windows
+  )
+  
+  # compile data with window
+  sir_data <- dplyr::bind_rows(
+    data %>% 
+      dplyr::filter(!is.na(count_55_1)) %>% 
+      dplyr::transmute(
+        replicate = 1,
+        # steps = time_start+1,
+        weekly, # seq_along(replicate),
+        value = count_55_1,
+        compartment = "data_count_55_1"
+      )
+    ,
+    data %>% 
+      dplyr::filter(!is.na(count_55_2)) %>% 
+      dplyr::transmute(
+        replicate = 1,
+        # steps = time_start+1,
+        weekly, # seq_along(replicate),
+        value = count_55_2,
+        compartment = "data_count_55_2"
+      )
+  ) %>%
     glimpse()
   
   # focused on n_AD_weekly (already in weeks)
@@ -169,28 +192,37 @@ model_vs_data <- function(n_sts){
                                      index == 17 ~ "R <15",
                                      index == 18 ~ "R 15+"
                     )) %>% 
-    dplyr::select(-index) %>%
+    # dplyr::select(-index) %>%
     # dplyr::mutate(weekly = ceiling((steps-1)/7)) %>% 
     dplyr::mutate(
       day = steps - 1,
-      window = ifelse(compartment %in% c("n_AD1_monthly",
-                                         "model_D1"), "monthly",
-                      "weekly")
+      window = case_when(
+        compartment %in% c(
+          "n_AD1_monthly", "model_D1"
+        ) ~ "monthly",
+        TRUE ~ "weekly"
+      )
     ) %>% 
+    dplyr::filter(!is.na(compartment)) %>% # test
     dplyr::inner_join(
-      all_dates %>%
-        dplyr::select(weekly, window, day_start, day_end)
+      model_windows
       ,
       by = dplyr::join_by(window,
-                          day > day_start,
-                          day <= day_end)
+                          day > window_start,
+                          day <= window_end)
     ) %>% 
     dplyr::group_by(replicate, weekly, compartment) %>% 
-    dplyr::summarise(value = sum(value, na.rm = T),
-                     # value = value[which.max(day)],
-                     # date = max(date),
-                     .groups = "drop") %>% 
-    dplyr::ungroup() %>% 
+    dplyr::summarise(
+      value = if (dplyr::first(compartment) %in%
+                  c("n_AD1_monthly", "n_AD2_weekly")) {
+        # accumulated counters/the endpoint value usage
+        value[which.max(day)]
+      } else {
+        # sum over the full observation interval
+        sum(value, na.rm = TRUE)
+      },
+      .groups = "drop"
+    ) %>% 
     dplyr::bind_rows(sir_data) %>%
     
     # add 12F data for comparison
@@ -199,7 +231,7 @@ model_vs_data <- function(n_sts){
         dplyr::filter(!is.na(count_12F_1)) %>% 
         dplyr::transmute(
           replicate = 1,
-          weekly = weekly, # seq_along(replicate),
+          weekly, # seq_along(replicate),
           value = count_12F_1,
           compartment = "data_count_12F_1"
         )
@@ -209,7 +241,7 @@ model_vs_data <- function(n_sts){
         dplyr::filter(!is.na(count_12F_2)) %>% 
         dplyr::transmute(
           replicate = 1,
-          weekly = weekly, # seq_along(replicate),
+          weekly, # seq_along(replicate),
           value = count_12F_2,
           compartment = "data_count_12F_2"
         )
@@ -221,6 +253,15 @@ model_vs_data <- function(n_sts){
       all_dates
       ,
       by = "weekly"
+    ) %>%
+    dplyr::mutate(
+      window = dplyr::case_when(
+        compartment %in% c(
+          "model_D1", "n_AD1_monthly",
+          "data_count_55_1", "data_count_12F_1"
+        ) ~ "monthly",
+        TRUE ~ "weekly"
+      )
     ) %>%
     dplyr::filter(!is.na(date)) %>%
     glimpse()
@@ -236,7 +277,8 @@ model_vs_data <- function(n_sts){
                  dplyr::filter(
                    compartment %in% c("model_D1", "data_count_55_1", "data_count_12F_1"),
                    compartment != "Time",
-                 )
+                 ) %>% 
+                 dplyr::distinct(., .keep_all = T)
                ,
                aes(x = date, y = value,
                    group = interaction(compartment,replicate),
@@ -260,7 +302,8 @@ model_vs_data <- function(n_sts){
                  dplyr::filter(
                    compartment %in% c("model_D2", "data_count_55_2", "data_count_12F_2"),
                    compartment != "Time",
-                 )
+                 ) %>% 
+                 dplyr::distinct(., .keep_all = T)
                ,
                aes(x = date, y = value,
                    group = interaction(compartment,replicate),

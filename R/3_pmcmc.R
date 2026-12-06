@@ -313,7 +313,7 @@ pmcmc_run_plus_tuning <- function(n_pars, n_sts,
   # fig <- pmcmc_trace(mcmc2_burnedin)
   
   # save pmcmc samples (use reasonable sample size to prevent memory exhaustion)
-  sample_size <- min(200, n_sts)
+  sample_size <- min(1000, n_sts)
   burnin_steps <- min(500, floor(n_sts / 2))
   pmcmc_samples <- mcstate::pmcmc_sample(tune_pmcmc_result,
                                          n_sample = sample_size,
@@ -564,7 +564,7 @@ pmcmc_run2_only <- function(n_pars, n_sts,
   # fig <- pmcmc_trace(mcmc2_burnedin)
   
   # save pmcmc samples (use reasonable sample size to prevent memory exhaustion)
-  sample_size <- min(200, n_sts)
+  sample_size <- min(1000, n_sts)
   burnin_steps <- min(500, floor(n_sts / 2))
   pmcmc_samples <- mcstate::pmcmc_sample(tune_pmcmc_result,
                                          n_sample = sample_size,

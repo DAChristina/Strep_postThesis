@@ -11,8 +11,8 @@ pmcmc_run2_only(n_pars = 10, n_sts = 1000,
                 run2_stochastic = F, ncpus = 60)
 post_pmcmc_pics(1000)
 model_vs_data(1000)
-# post_particle_pics(1000) # resulted in laptop crash
-# age_validation(1000)
+post_particle_pics(1000) # resulted in laptop crash
+age_validation(1000)
 
 # vcv chunk error retry
 max_retries <- 5
@@ -27,8 +27,8 @@ run_chunk <- function(n_sts, attempt = 1) {
     
     post_pmcmc_pics(n_sts)
     model_vs_data(n_sts)
-    # post_particle_pics(n_sts)
-    # age_validation(n_sts)
+    post_particle_pics(n_sts)
+    age_validation(n_sts)
     
   }, error = function(e) {
     message(sprintf("Error in %d: %s", n_sts, e$message))
@@ -45,7 +45,7 @@ run_chunk <- function(n_sts, attempt = 1) {
 }
 
 
-for (n in c(10000, 20000)){ #, 100000)){ 5000, 10000, 20000, 
+for (n in c(10000, 20000, 30000)){ #, 100000)){ 5000, 10000, 20000, 
   run_chunk(n)
 }
 

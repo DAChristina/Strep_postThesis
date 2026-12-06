@@ -51,32 +51,33 @@ burnin_days <- 0
 
 case_compare <- function(state, observed, pars = NULL) {
   exp_noise <- 1e6
-  n <- if (is.matrix(state)) ncol(state) else 1L
+  n <- ncol(state) #if (is.matrix(state)) ncol(state) else 1L
 
   # sir_model$info()$index$n_AD_weekly
-  model_1 <- state["n_AD1_monthly", , drop = TRUE] # n_AD1_monthly
-  model_2 <- state["n_AD2_weekly", , drop = TRUE]
-
+  model_1 <- as.numeric(state["n_AD1_monthly", , drop = TRUE]) # n_AD1_monthly
+  model_2 <- as.numeric(state["n_AD2_weekly", , drop = TRUE])
+  
+  ll_1 <- rep(0, n)
+  ll_2 <- rep(0, n)
+  
   # Age group 1: monthly accumulation
   # Non-reporting weeks (NA) contribute 0 to the log-likelihood (neutral),
   # because intermediate weeks are already accumulated into the monthly total.
-  if (is.na(observed$count_55_1)) {
-    ll_1 <- numeric(n)
-  } else {
-    ll_1 <- dpois(x = observed$count_55_1,
-                  lambda = model_1 + rexp(n, exp_noise),
-                  log = TRUE
+  if (!is.na(observed$count_55_1)) {
+    ll_1 <- stats::dpois(
+      x = observed$count_55_1,
+      lambda = model_1 + rexp(n, exp_noise),
+      log = TRUE
     )
   }
 
   # Age group 2: weekly count
   # Evaluated weekly. Missing weeks in surveillance represent true zero counts.
-  if (is.na(observed$count_55_2)) {
-    ll_2 <- numeric(n)
-  } else {
-    ll_2 <- dpois(x = observed$count_55_2,
-                  lambda = model_2 + rexp(n, exp_noise),
-                  log = TRUE
+  if (!is.na(observed$count_55_2)) {
+    ll_2 <- stats::dpois(
+      x = observed$count_55_2,
+      lambda = model_2 + rexp(n, exp_noise),
+      log = TRUE
     )
   }
 
@@ -394,15 +395,16 @@ plot_states <- function(state, data) {
   col <- grey(0.3, 0.1)
   
   # age group 1 (monthly counts plotted against monthly accumulation)
+  # filter 28-day counter is only complete at rows with a 28-day count
   idx_m <- which(!is.na(data$count_55_1))
-  y_max1 <- max(c(data$count_55_1[idx_m], state["n_AD1_monthly", , -1]), na.rm = TRUE)
-  matplot(data$yearWeek, t(state["n_AD1_monthly", , -1]),
+  m1 <- t(state["n_AD1_monthly", , -1])[idx_m, , drop = FALSE]
+  y_max1 <- max(c(data$count_55_1[idx_m], m1), na.rm = TRUE) # m1 instead of state["n_AD1_monthly", , -1])
+  matplot(data$yearWeek[idx_m], m1, # m1 instead of t(state["n_AD1_monthly", , -1])
           type = "l", lty = 1, col = col,
           ylim = c(0, y_max1),
           xlab = "", ylab = "GPSC55 cases (0-44, monthly)")
-  if (length(idx_m) > 0) {
-    points(data$yearWeek[idx_m], data$count_55_1[idx_m], col = 4, type = "b", pch = 16)
-  }
+  points(data$yearWeek[idx_m], data$count_55_1[idx_m],
+         col = 4, type = "b", pch = 16)
 
   # age group 2 (weekly counts plotted against weekly model)
   y_max2 <- max(c(data$count_55_2, state["n_AD2_weekly", , -1]), na.rm = TRUE)
@@ -412,28 +414,4 @@ plot_states <- function(state, data) {
           xlab = "", ylab = "GPSC55 cases (45+, weekly)")
   points(data$yearWeek, data$count_55_2, col = 4, type = "l")
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
