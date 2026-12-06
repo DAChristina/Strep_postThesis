@@ -6,22 +6,13 @@ source("R/4_post_pmcmc_pics.R")
 source("R/5_post_pmcmc_samples_pics.R")
 source("R/6_post_pmcmc_age_validation.R")
 
-# test vcv error
-count <- 4
-repeat { 
-  pmcmc_run_plus_tuning(n_pars = 10, n_sts = 100,
-                        run1_stochastic = F, run2_stochastic = F, ncpus = 60)
-  if (count < 5)
-    break
-}
-
-pmcmc_run_plus_tuning(n_pars = 10, n_sts = 600,
-                      run1_stochastic = F, run2_stochastic = F, ncpus = 60)
-post_pmcmc_pics(600)
-model_vs_data(600)
-post_particle_pics(600)
-age_validation(600)
-
+# pmcmc2 run only ##############################################################
+pmcmc_run2_only(n_pars = 10, n_sts = 1000,
+                run2_stochastic = F, ncpus = 60)
+post_pmcmc_pics(1000)
+model_vs_data(1000)
+post_particle_pics(1000) # resulted in laptop crash
+age_validation(1000)
 
 # vcv chunk error retry
 max_retries <- 5
@@ -30,8 +21,9 @@ run_chunk <- function(n_sts, attempt = 1) {
   message(sprintf("Running %d (attempt %d)", n_sts, attempt))
   
   tryCatch({
-    pmcmc_run_plus_tuning(n_pars = 10, n_sts = n_sts,
-                          run1_stochastic = F, run2_stochastic = F, ncpus = 60)
+    pmcmc_run2_only(n_pars = 10, n_sts = n_sts,
+                    run2_stochastic = F, ncpus = 60
+    )
     
     post_pmcmc_pics(n_sts)
     model_vs_data(n_sts)
@@ -53,6 +45,7 @@ run_chunk <- function(n_sts, attempt = 1) {
 }
 
 
-for (n in c(5000, 30000)){ #, 100000)){ 5000, 10000, 20000, 
+for (n in c(10000, 20000, 30000)){ #, 100000)){ 5000, 10000, 20000, 
   run_chunk(n)
 }
+

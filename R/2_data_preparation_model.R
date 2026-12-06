@@ -74,17 +74,104 @@ allAges_weekly_ser1 <- dplyr::left_join(
                 # adjust data fitting from the lowest case peak post-winter
                 # yearWeek >= as.Date("2003-03-01")
                 ) %>%
-  mcstate::particle_filter_data(.,
-                                time = "day", # I use steps instead of day
-                                rate = 1, # I change the model to weekly, therefore weekly rate is required
-                                initial_time = 0
+  glimpse()
+
+# non-heterogeneity (allAges)
+# 1. Age Group 2: weekly (every 7 days from 2010-01-04)
+# Missing weeks represent zero counts in surveillance data
+ageGroups1_2 <- allAges_weekly_ser1 %>%
+  dplyr::filter(!is.na(count_s1_2)) %>% 
+  dplyr::transmute(
+    yearWeek = as.Date(yearWeek),
+    weekAll = as.numeric((as.Date(yearWeek) - as.Date(min(all_week$yearWeek))) / 7),
+    count_s1_2 = as.numeric(count_s1_2),
+  ) %>%
+  dplyr::arrange(yearWeek) %>%
+  dplyr::distinct(yearWeek, .keep_all = TRUE) %>%
+  dplyr::mutate(
+    day = as.numeric(yearWeek - as.Date(min(all_week$yearWeek)))
+  ) %>%
+  dplyr::filter(day > 0) %>%
+  glimpse()
+
+# Build a complete regular weekly timeline (7-day steps) starting from day = 7
+weekly_timeline <- data.frame(
+  day = seq(from = 7, to = max(ageGroups1_2$day), by = 7)
+) %>%
+  dplyr::mutate(
+    week_idx = dplyr::row_number(),
+    # 4-week period index (28 days per period)
+    period = (week_idx - 1) %/% 4 + 1
+  )
+
+# Merge Age Group 2 onto weekly timeline; missing weeks in weekly surveillance are true zeroes
+ageGroups1_2_complete <- weekly_timeline %>%
+  dplyr::left_join(ageGroups1_2, by = "day") %>%
+  dplyr::mutate(
+    yearWeek = as.Date(min(all_week$yearWeek)) + day,
+    count_s1_2 = dplyr::coalesce(count_s1_2, 0)
+  ) %>% 
+  glimpse()
+
+# 2. Age Group 1: 4-weekly / monthly accumulation
+# Prepare Age Group 1 counts:
+ageGroups1_1_weekly <-  allAges_weekly_ser1 %>%
+  dplyr::filter(!is.na(count_s1_1)) %>% 
+  dplyr::transmute(
+    yearWeek = as.Date(yearWeek),
+    count_s1_1 = as.numeric(count_s1_1),
+  ) %>%
+  dplyr::mutate(day = as.numeric(yearWeek - as.Date(min(all_week$yearWeek)))) %>%
+  dplyr::filter(day > 0) %>% 
+  glimpse()
+
+ageGroups1_1_4weekly <- weekly_timeline %>%
+  dplyr::left_join(ageGroups1_1_weekly, by = "day") %>%
+  dplyr::mutate(
+    count_s1_1 = dplyr::coalesce(count_s1_1, 0)
+  ) %>%
+  dplyr::group_by(period) %>%
+  dplyr::summarise(
+    day = max(day), # 4-week boundary (e.g. day 28, 56, 84...)
+    count_s1_1 = sum(count_s1_1),
+    .groups = "drop"
+  ) %>% 
+  glimpse()
+
+# Align earlier_ne_df_1_monthly rows sequentially to 4-week boundaries (day 28, 56, 84...)
+ageGroups1_1_prep <- allAges_weekly_ser1 %>%
+  dplyr::filter(!is.na(count_s1_1)) %>% 
+  dplyr::transmute(
+    count_s1_1 = as.numeric(count_s1_1)
+  )
+n_periods <- min(nrow(ageGroups1_1_prep), max(weekly_timeline$period))
+ageGroups1_1_4weekly <- data.frame(
+  period = seq_len(n_periods),
+  day = seq(from = 28, by = 28, length.out = n_periods),
+  count_s1_1 = ageGroups1_1_prep$count_s1_1[seq_len(n_periods)]
+) %>% 
+  glimpse()
+
+ageGroups1_combined <- ageGroups1_2_complete %>%
+  dplyr::left_join(
+    ageGroups1_1_4weekly %>% dplyr::select(day, count_s1_1),
+    by = "day"
+  ) %>%
+  dplyr::mutate(
+    yearMonth = as.Date(ifelse(!is.na(count_s1_1), yearWeek, NA))
+  ) %>% 
+  dplyr::arrange(day) %>%
+  mcstate::particle_filter_data(
+    time = "day",
+    rate = 1,
+    initial_time = 0
   ) %>%
   glimpse()
 
-saveRDS(allAges_weekly_ser1, "raw_data/pmcmc_data_week_allAge_ser1_test_2agegroups.rds")
+saveRDS(ageGroups1_combined, "raw_data/pmcmc_data_week_allAge_ser1_test_2agegroups.rds")
 
 # test plot
-ggplot(allAges_weekly_ser1
+ggplot(ageGroups1_combined
        , aes(x = yearWeek)) +
   geom_line(size = 0.5, aes(y = count_s1_1), colour = "darkgreen") +
   geom_line(size = 0.5, aes(y = count_s1_2), colour = "maroon") +

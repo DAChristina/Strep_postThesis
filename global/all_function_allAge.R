@@ -51,35 +51,37 @@ burnin_days <- 0
 
 case_compare <- function(state, observed, pars = NULL) {
   exp_noise <- 1e6
-
+  n <- ncol(state) #if (is.matrix(state)) ncol(state) else 1L
+  
   # sir_model$info()$index$n_AD_weekly
-  model_1 <- state[7, , drop = TRUE]
-  model_2 <- state[8, , drop = TRUE]
+  model_1 <- as.numeric(state["n_AD1_monthly", , drop = TRUE]) # n_AD1_monthly
+  model_2 <- as.numeric(state["n_AD2_weekly", , drop = TRUE])
+  
+  ll_1 <- rep(0, n)
+  ll_2 <- rep(0, n)
+  
 
-  if (is.na(observed$count_s1_1)) {
-    ll_1 <- dpois(x = 0,
-                  lambda = model_1 + rexp(ncol(state), exp_noise),
-                  log = TRUE
-    )
-  } else {
-    ll_1 <- dpois(x = observed$count_s1_1,
-                  lambda = model_1 + rexp(ncol(state), exp_noise),
-                  log = TRUE
+  # Age group 1: monthly accumulation
+  # Non-reporting weeks (NA) contribute 0 to the log-likelihood (neutral),
+  # because intermediate weeks are already accumulated into the monthly total.
+  if (!is.na(observed$count_s1_1)) {
+    ll_1 <- stats::dpois(
+      x = observed$count_s1_1,
+      lambda = model_1 + rexp(n, exp_noise),
+      log = TRUE
     )
   }
-
-  if (is.na(observed$count_s1_2)) {
-    ll_2 <- dpois(x = 0,
-                  lambda = model_2 + rexp(ncol(state), exp_noise),
-                  log = TRUE
-    )
-  } else {
-    ll_2 <- dpois(x = observed$count_s1_2,
-                  lambda = model_2 + rexp(ncol(state), exp_noise),
-                  log = TRUE
+  
+  # Age group 2: weekly count
+  # Evaluated weekly. Missing weeks in surveillance represent true zero counts.
+  if (!is.na(observed$count_s1_2)) {
+    ll_2 <- stats::dpois(
+      x = observed$count_s1_2,
+      lambda = model_2 + rexp(n, exp_noise),
+      log = TRUE
     )
   }
-
+  
   ll <- ll_1 + ll_2
   return(ll)
 }
@@ -242,8 +244,8 @@ prepare_priors <- function(pars) {
     dnorm(s, mean = 0.063, sd = 0.003, log = TRUE)
   }
   priors$omega <- function(s) {
-    dunif(s, min = 0, max = 0.5, log = TRUE)
-    # dgamma(s, shape = 4, scale = 5e-5, log = TRUE)
+    # dunif(s, min = 0, max = 0.5, log = TRUE)
+    dgamma(s, shape=2, scale=0.08, log=TRUE)
   }
   priors$kappas <- function(s) {
     dgamma(s, shape=7,scale=1, log = TRUE)
@@ -374,40 +376,41 @@ observe_pois <- function(lambda) {
 }
 
 observe <- function(pmcmc_samples) {
-  
   state <- pmcmc_samples$trajectories$state
   pars <- apply(pmcmc_samples$pars, MARGIN = 1, pmcmc_samples$predict$transform)
   time <- pmcmc_samples$trajectories$time
   
   ## extract model outputs
-  model_all <- (state[7, , , drop = TRUE]+state[8, , , drop = TRUE])
-  model_child <- state[7, , , drop = TRUE]
+  model_age1 <- state["n_AD1_monthly", , , drop = TRUE]
+  model_age2 <- state["n_AD2_weekly", , , drop = TRUE]
   
   observed <- list()
-  observed$cases_child <- observe_pois(model_child)
+  observed$cases_age1 <- observe_pois(model_age1)
+  observed$cases_age2 <- observe_pois(model_age2)
   
   abind::abind(c(list(state), observed), along = 1)
 }
 
 plot_states <- function(state, data) {
   col <- grey(0.3, 0.1)
-  # model state refers to n_AD_weekly (not the D compartment)
-  matplot(data$yearWeek, t((state["n_AD1_weekly", , -1]+state["n_AD2_weekly", , -1])),
-          type = "l", lty = 1, col = col, ylim = c(0, 41),
-          xlab = "", ylab = "Serotype 1 cases")
-  # points(data$yearWeek, data$count_serotype, col = 3, pch = 20)
-  points(data$yearWeek, (data$count_s1_1+data$count_s1_2), col = 4, type = "l")
   
-  matplot(data$yearWeek, xlab = "", t(state["S_tot", , -1]),
-          type = "l", lty = 1, col = 2, ylab = "%", ylim = c(0, 6.7e7), yaxt = "n")
-  axis(side = 2, at = seq(0, 6e7, length.out = 5),
-       labels = seq(0, 100, length.out = 5))
+  # age group 1 (monthly counts plotted against monthly accumulation)
+  # filter 28-day counter is only complete at rows with a 28-day count
+  idx_m <- which(!is.na(data$count_s1_1))
+  m1 <- t(state["n_AD1_monthly", , -1])[idx_m, , drop = FALSE]
+  y_max1 <- max(c(data$count_s1_1[idx_m], m1), na.rm = TRUE) # m1 instead of state["n_AD1_monthly", , -1])
+  matplot(data$yearWeek[idx_m], m1, # m1 instead of t(state["n_AD1_monthly", , -1])
+          type = "l", lty = 1, col = col,
+          ylim = c(0, y_max1),
+          xlab = "", ylab = "GPSC55 cases (0-44, monthly)")
+  points(data$yearWeek[idx_m], data$count_s1_1[idx_m],
+         col = 4, type = "b", pch = 16)
   
-  matlines(data$yearWeek, t(state["A_tot", , -1]), lty = 1, col = 1)
-  matlines(data$yearWeek, t(state["D_tot", , -1]), lty = 1, col = 4)
-  matlines(data$yearWeek, t(state["R_tot", , -1]), lty = 1, col = 5)
-  legend("right", bty = "n", fill = 2:4, legend = c("S_tot", "A_tot", "D_tot", "R_tot"))
-  # 
-  # matplot(data$yearWeek, xlab = "", t(state["I_tot", , -1]),
-  #         type = "l", lty = 1, col = 3, ylab = "carriers")
+  # age group 2 (weekly counts plotted against weekly model)
+  y_max2 <- max(c(data$count_s1_2, state["n_AD2_weekly", , -1]), na.rm = TRUE)
+  matplot(data$yearWeek, t(state["n_AD2_weekly", , -1]),
+          type = "l", lty = 1, col = col,
+          ylim = c(0, y_max2),
+          xlab = "", ylab = "GPSC55 cases (45+, weekly)")
+  points(data$yearWeek, data$count_s1_2, col = 4, type = "l")
 }

@@ -90,42 +90,69 @@ model_vs_data <- function(n_sts){
   # x <- x[-1, , ] # compile all matrix into 1 huge df, delete time (position [-1, , ])
   
   data <- readRDS("raw_data/pmcmc_data_week_allAge_ser1_test_2agegroups.rds") %>% 
+    dplyr::mutate(weekly = dplyr::row_number()) %>% 
     glimpse()
   
+  all_dates <- data %>%
+    dplyr::transmute(
+      weekly,
+      yearWeek,
+      yearMonth,
+      
+      # window = ifelse(!is.na(yearMonth), "monthly", "weekly"),
+      date = dplyr::coalesce(as.Date(yearWeek), as.Date(yearMonth)),
+      day_start,
+      day_end
+    ) %>%
+    glimpse()
+  
+  # 4-week & monthly
+  weekly_windows <- all_dates %>%
+    dplyr::transmute(
+      weekly,
+      window = "weekly",
+      window_start = day_start,
+      window_end = day_end
+    )
+  
+  monthly_windows <- all_dates %>%
+    dplyr::filter(!is.na(yearMonth)) %>%
+    dplyr::transmute(
+      weekly,
+      window = "monthly",
+      window_start = day_end - 28,
+      window_end = day_end
+    )
+  
+  model_windows <- dplyr::bind_rows(
+    weekly_windows,
+    monthly_windows
+  )
+  
+  # compile data with window
   sir_data <- dplyr::bind_rows(
     data %>% 
+      dplyr::filter(!is.na(count_s1_1)) %>% 
       dplyr::transmute(
         replicate = 1,
         # steps = time_start+1,
-        weekly = seq_along(replicate),
+        weekly,
         value = count_s1_1,
         compartment = "data_count_s1_1"
       )
     ,
     data %>% 
+      dplyr::filter(!is.na(count_s1_2)) %>% 
       dplyr::transmute(
         replicate = 1,
         # steps = time_start+1,
-        weekly = seq_along(replicate),
+        weekly,
         value = count_s1_2,
         compartment = "data_count_s1_2"
       )
   ) %>%
     tidyr::complete(weekly, compartment,
-                    fill = list(value = 0)) %>% 
-    glimpse()
-  
-  
-  # all_dates <- data.frame(date = seq(min(data$yearWeek), max(data$yearWeek), by = "day")) %>%
-  #   dplyr::mutate(
-  #     steps = seq_along(date)
-  #   ) %>%
-  #   glimpse()
-  all_dates <- data %>%
-    dplyr::select(yearWeek) %>% 
-    dplyr::mutate(
-      weekly = seq_along(yearWeek)
-    ) %>%
+                    fill = list(value = 0)) %>%
     glimpse()
   
   # focused on n_AD_weekly (already in weeks)
@@ -146,35 +173,72 @@ model_vs_data <- function(n_sts){
                                      index == 4 ~ "total A",
                                      index == 5 ~ "total D",
                                      index == 6 ~ "total R",
+                                     
                                      index == 7 ~ "n_AD1_weekly",
                                      index == 8 ~ "n_AD2_weekly",
                                      
-                                     index == 9 ~ "S <15",
-                                     index == 10 ~ "S 15+",
-                                     index == 11 ~ "A <15",
-                                     index == 12 ~ "A 15+",
-                                     index == 13 ~ "model_D1",
-                                     index == 14 ~ "model_D2",
-                                     index == 15 ~ "R <15",
-                                     index == 16 ~ "R 15+"
+                                     index == 9 ~ "n_AD1_monthly",
+                                     index == 10 ~ "n_AD2_monthly",
+                                     
+                                     index == 11 ~ "S <15",
+                                     index == 12 ~ "S 15+",
+                                     index == 13 ~ "A <15",
+                                     index == 14 ~ "A 15+",
+                                     index == 15 ~ "model_D1",
+                                     index == 16 ~ "model_D2",
+                                     index == 17 ~ "R <15",
+                                     index == 18 ~ "R 15+"
                     )) %>% 
-    dplyr::select(-index) %>%
-    dplyr::mutate(weekly = ceiling((steps-1)/7)) %>% 
+    # dplyr::select(-index) %>%
+    # dplyr::mutate(weekly = ceiling((steps-1)/7)) %>% 
+    dplyr::mutate(
+      day = steps - 1,
+      window = case_when(
+        compartment %in% c(
+          "n_AD1_monthly", "model_D1"
+        ) ~ "monthly",
+        TRUE ~ "weekly"
+      )
+    ) %>% 
+    dplyr::filter(!is.na(compartment)) %>% # test
+    dplyr::inner_join(
+      model_windows
+      ,
+      by = dplyr::join_by(window,
+                          day > window_start,
+                          day <= window_end)
+    ) %>% 
     dplyr::group_by(replicate, weekly, compartment) %>% 
-    dplyr::summarise(value = sum(value, na.rm = T),
-                     # date = max(date),
-                     .groups = "drop") %>% 
-    dplyr::ungroup() %>% 
+    dplyr::summarise(
+      value = if (dplyr::first(compartment) %in%
+                  c("n_AD1_monthly", "n_AD2_weekly")) {
+        # accumulated counters/the endpoint value usage
+        value[which.max(day)]
+      } else {
+        # sum over the full observation interval
+        sum(value, na.rm = TRUE)
+      },
+      .groups = "drop"
+    ) %>% 
     dplyr::bind_rows(sir_data) %>%
-    tidyr::complete(weekly,
-                    fill = list(value = 0)
-    ) %>%
-    dplyr::full_join(
+    dplyr::left_join(
       all_dates
       ,
       by = "weekly"
     ) %>%
-    dplyr::filter(!is.na(yearWeek)) %>%
+    tidyr::complete(weekly,
+                    fill = list(value = 0)
+    ) %>%
+    dplyr::mutate(
+      window = dplyr::case_when(
+        compartment %in% c(
+          "model_D1", "n_AD1_monthly",
+          "data_count_s1_1"
+        ) ~ "monthly",
+        TRUE ~ "weekly"
+      )
+    ) %>%
+    dplyr::filter(!is.na(date)) %>%
     glimpse()
   
   write.csv(incidence_modelled,
