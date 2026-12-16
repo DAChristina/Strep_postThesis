@@ -35,6 +35,7 @@ age_validation <- function(n_sts){
   # for serotype1
   age_groups_D1 <- c("<2", "2-4", "5-14")
   age_groups_D2 <- c("15-44", "45-64", "65+")
+  age_groups_all <- c(age_groups_D1, age_groups_D2)
   
   pop_proportions <- read.csv("inputs/nomis_population_long.csv") %>%
     dplyr::group_by(ageGroup6, year) %>%
@@ -55,7 +56,12 @@ age_validation <- function(n_sts){
       PopProp = PopSize6/sum(PopSize6)
     ) %>%
     dplyr::ungroup() %>%
-    dplyr::select(year, ageGroup6, model_group, PopProp)
+    dplyr::transmute(
+      year,
+      ageGroup6,
+      model_group,
+      PopProp
+    )
   
   model_saved <- read.csv(
     paste0(dir_name, "incidence_modelled_serotype1.csv")
@@ -70,7 +76,9 @@ age_validation <- function(n_sts){
     dplyr::filter(compartment == "model_D1") %>%
     dplyr::left_join(
       pop_proportions %>%
-        dplyr::filter(model_group == "D1"),
+        dplyr::filter(model_group == "D1") %>% 
+        dplyr::select(year, ageGroup6, PopProp)
+      ,
       by = "year"
     ) %>%
     dplyr::filter(ageGroup6 %in% age_groups_D1) %>%
@@ -84,7 +92,9 @@ age_validation <- function(n_sts){
     dplyr::filter(compartment == "model_D2") %>%
     dplyr::left_join(
       pop_proportions %>%
-        dplyr::filter(model_group == "D2"),
+        dplyr::filter(model_group == "D2") %>% 
+        dplyr::select(year, ageGroup6, PopProp)
+      ,
       by = "year"
     ) %>%
     dplyr::filter(ageGroup6 %in% age_groups_D2) %>%
@@ -103,10 +113,20 @@ age_validation <- function(n_sts){
     dplyr::arrange(yearWeek, ageGroup6) %>% 
     glimpse()
   
+  # D1 model dates are assumed to be 28-day period-end dates.
+  d1_dates <- sort(unique(model_D1$yearWeek))
+  d1_anchor <- min(d1_dates) - 28
+  
   # comparison with the real case counts data
   serotype1_data <- read.csv("raw_data/serotype1_UKHSA_imperial_date_age_region_MOLIS_sequenced_postThesis_cleaned.csv") %>% 
     dplyr::mutate(
-      yearWeek = as.Date(Earliest.specimen.date),
+      Earliest.specimen.date = as.Date(Earliest.specimen.date),
+      
+      # convert date to ISO-week Monday
+      iso_week = ISOweek::ISOweek(Earliest.specimen.date),
+      yearWeek = ISOweek::ISOweek2date(
+        paste0(iso_week, "-1")
+      ),
       ageGroup6 = case_when(
         AGEYR < 2  ~ "<2",
         AGEYR < 5  ~ "2-4",
@@ -116,69 +136,95 @@ age_validation <- function(n_sts){
         AGEYR >= 65 ~ "65+",
         TRUE ~ NA_character_
       )
-    ) %>% 
+    )  %>%
+    dplyr::filter(!is.na(ageGroup6)) %>% 
     glimpse()
+  
+  observed_counts <- serotype1_data %>%
+    dplyr::group_by(yearWeek, ageGroup6) %>%
+    dplyr::summarise(
+      case_data_s1 = dplyr::n(),
+      .groups = "drop"
+    )
   
   all_week <- data.frame(yearWeek = seq.Date(from = min(as.Date(serotype1_data$yearWeek)),
                                              to = max(as.Date(serotype1_data$yearWeek)), 
-                                             by = 1)) %>% 
+                                             by = "7 days")) %>% 
     distinct(yearWeek) %>% 
     glimpse()
   
-  serotype1_data_ageGroup6 <- dplyr::left_join(
-    all_week
-    ,
-    serotype1_data %>% 
-      dplyr::group_by(yearWeek, ageGroup6) %>% 
-      dplyr::summarise(case_data_s1 = n()) %>% 
-      dplyr::ungroup() %>% 
-      tidyr::complete(yearWeek, ageGroup6,
-                      fill = list(case_data_s1 = 0)) %>% 
-      dplyr::mutate(
-        case_data_s1 = as.numeric(case_data_s1),
-        ageGroup6 = case_when(
-          is.na(ageGroup6) ~ "Unknown",
-          TRUE ~ ageGroup6
-        )
-      ) %>% 
-      dplyr::arrange(yearWeek)
-    ,
-    by = "yearWeek"
-  ) %>% 
-    dplyr::filter(ageGroup6 != "Unknown") %>% 
-    glimpse()
-  
-  observed_weekly <- serotype1_data_ageGroup6 %>%
-    dplyr::transmute(
-      yearWeek,
-      ageGroup6,
-      version = "data serotype1",
-      counts = case_data_s1
+  # include zero counts for every age group and week
+  observed_weekly <- tidyr::crossing(
+    yearWeek = all_week$yearWeek,
+    ageGroup6 = age_groups_all
+  ) %>%
+    dplyr::left_join(
+      observed_counts
+      ,
+      by = c("yearWeek", "ageGroup6")
+    ) %>%
+    dplyr::mutate(
+      case_data_s1 = tidyr::replace_na(case_data_s1, 0),
+      version = "data"
     )
+  
+  # serotype1_data_ageGroup6 <- dplyr::left_join(
+  #   all_week
+  #   ,
+  #   serotype1_data %>% 
+  #     dplyr::group_by(yearWeek, ageGroup6) %>% 
+  #     dplyr::summarise(case_data_s1 = n()) %>% 
+  #     dplyr::ungroup() %>% 
+  #     tidyr::complete(yearWeek, ageGroup6,
+  #                     fill = list(case_data_s1 = 0)) %>% 
+  #     dplyr::mutate(
+  #       case_data_s1 = as.numeric(case_data_s1),
+  #       ageGroup6 = case_when(
+  #         is.na(ageGroup6) ~ "Unknown",
+  #         TRUE ~ ageGroup6
+  #       )
+  #     ) %>% 
+  #     dplyr::arrange(yearWeek)
+  #   ,
+  #   by = "yearWeek"
+  # ) %>% 
+  #   dplyr::filter(ageGroup6 != "Unknown") %>% 
+  #   glimpse()
   
   # D1 is aggregated into 28-day
   observed_D1 <- observed_weekly %>%
-    dplyr::filter(ageGroup6 %in% age_groups_D1) %>% 
+    dplyr::filter(ageGroup6 %in% age_groups_D1) %>%
     dplyr::mutate(
-      period_end = as.Date(min(observed_weekly$yearWeek)) +
+      period_end = d1_anchor +
         28 * ceiling(
-          as.numeric(yearWeek - as.Date(min(observed_weekly$yearWeek))) / 28
+          as.numeric(yearWeek - d1_anchor) / 28
         )
     ) %>%
+    dplyr::filter(period_end %in% d1_dates) %>%
     dplyr::group_by(
       period_end,
-      ageGroup6,
-      version
+      ageGroup6
     ) %>%
     dplyr::summarise(
-      counts = sum(counts, na.rm = TRUE),
+      counts = sum(case_data_s1, na.rm = TRUE),
       .groups = "drop"
     ) %>%
-    dplyr::rename(yearWeek = period_end)
+    dplyr::rename(yearWeek = period_end) %>%
+    dplyr::mutate(
+      version = "data",
+      window = "28-day"
+    )
   
   # weekly observations
   observed_D2 <- observed_weekly %>%
-    dplyr::filter(ageGroup6 %in% age_groups_D2)
+    dplyr::filter(ageGroup6 %in% age_groups_D2) %>%
+    dplyr::transmute(
+      yearWeek,
+      ageGroup6,
+      version,
+      counts = case_data_s1,
+      window = "weekly"
+    )
   
   observed_plot <- dplyr::bind_rows(
     observed_D1,
@@ -197,36 +243,29 @@ age_validation <- function(n_sts){
   
   p_data <- dplyr::bind_rows(
     model_plot,
-    observed_plot %>%
-      dplyr::mutate(
-        window = dplyr::if_else(
-          ageGroup6 %in% age_groups_D1,
-          "28-day",
-          "weekly"
-        )
-      )
+    observed_plot
   ) %>%
     dplyr::mutate(
       ageGroup6 = factor(
         ageGroup6,
-        levels = c("<2", "2-4", "5-14", "15-44", "45-64", "65+")
+        levels = c(
+          "<2", "2-4", "5-14",
+          "15-44", "45-64", "65+"
+        )
       ),
       version = factor(
         version,
-        levels = c(
-          "data serotype1",
-          "model"
-        )
+        levels = c("data", "model")
       )
-    ) %>% 
-    dplyr::distinct(., .keep_all = T)
+    ) %>%
+    dplyr::arrange(ageGroup6, version, yearWeek)
   
   # combine df
   png(paste0(dir_name, "figs/model_vs_data.png"),
       width = 24, height = 17, unit = "cm", res = 600)
   p <- ggplot(p_data,
               aes(x = yearWeek, y = counts,
-               color = version, group = version)) +
+                  color = version, group = version)) +
     geom_line(linewidth = 0.2) +
     geom_vline(aes(xintercept = as.Date("2010-04-01"),
                    colour = "PCV13 (April 2010)"),
